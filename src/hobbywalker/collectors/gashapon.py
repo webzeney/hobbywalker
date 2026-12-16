@@ -1,7 +1,16 @@
-"""ガシャポン公式サイトの商品一覧を読む。
+"""ガシャポン公式サイトを読む。
 
-ページ送りは offset で辿れる。
-  https://gashapon.jp/products/result.php?offset=<ページ番号>
+読むところは2つ。
+
+  一覧   https://gashapon.jp/products/result.php?offset=<ページ番号>
+         商品名・画像・価格・商品ページのURL。**発売時期は載っていない。**
+
+  予定   https://gashapon.jp/schedule/?ym=<年月>
+         その月に出る商品が並ぶ。1ページ＝1か月なので、
+         ここに載っていればその商品の発売月が分かる。
+
+商品ページを1件ずつ開かなくても、予定のページを月ごとに読めば発売月が分かる。
+500件ぶん開くより、数ページ読むほうが相手のサイトに優しい。
 
 robots.txt は置かれていない（2026-12-16 確認）。
 同じサイトへの読み込みは間隔を空ける。
@@ -11,13 +20,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
+from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
 SOURCE = "gashapon"
 BASE = "https://gashapon.jp/products/result.php?offset={page}"
+SCHEDULE = "https://gashapon.jp/schedule/?ym={ym}"
 
 _PRICE = re.compile(r"([\d,]+)\s*円")
+_JAN = re.compile(r"jan_code=(\d+)")
+_YM = re.compile(r"(\d{4})\.(\d{1,2})")
 
 
 @dataclass
@@ -25,6 +39,7 @@ class RawProduct:
     """集めたままの商品。題材も形態もまだ判定していない。"""
 
     name: str
+    jan_code: str | None = None
     url: str | None = None
     image_url: str | None = None
     price: int | None = None
@@ -38,6 +53,45 @@ class RawProduct:
 
 def page_url(page: int) -> str:
     return BASE.format(page=page)
+
+
+def schedule_url(ym: str) -> str:
+    """ym は "202612" のような6桁。"""
+    return SCHEDULE.format(ym=ym)
+
+
+def schedule_months(today: date, back: int = 6, ahead: int = 3) -> list[str]:
+    """読む月を並べる。過去にさかのぼるのは、一覧に数か月前の商品も混ざっているため。"""
+    out: list[str] = []
+    for i in range(-back, ahead + 1):
+        m = today.month + i
+        y = today.year + (m - 1) // 12
+        m = (m - 1) % 12 + 1
+        out.append(f"{y:04d}{m:02d}")
+    return out
+
+
+def parse_schedule(html: str) -> dict[str, str]:
+    """予定のページから {商品コード: "YYYY-MM"} を作る。
+
+    1ページが1か月分なので、見出しの年月をそのまま全商品に当てる。
+    何週目かも書いてあるが、日付としては使えないので月までにとどめる。
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    head = soup.select_one(".pg-tit__main--mo")
+    if not head:
+        return {}
+    m = _YM.search(head.get_text(strip=True))
+    if not m:
+        return {}
+    ym = f"{int(m.group(1)):04d}-{int(m.group(2)):02d}"
+
+    found: dict[str, str] = {}
+    for a in soup.select(".pg-schedule__lists a[href*='jan_code=']"):
+        j = _JAN.search(a["href"])
+        if j:
+            found[j.group(1)] = ym
+    return found
 
 
 def page_count(html: str) -> int | None:
@@ -75,11 +129,11 @@ def parse(html: str) -> list[RawProduct]:
 
         link = box.find("a", href=True) if box else None
         if link:
-            href = link["href"]
-            if href.startswith("http"):
-                product.url = href
-            elif href.startswith("/"):
-                product.url = "https://gashapon.jp" + href
+            # 一覧のリンクは "detail.php?jan_code=..." のような相対の書き方。
+            product.url = urljoin("https://gashapon.jp/products/", link["href"])
+            j = _JAN.search(product.url)
+            if j:
+                product.jan_code = j.group(1)
 
         img = box.select_one("img[src]") if box else None
         if img:
