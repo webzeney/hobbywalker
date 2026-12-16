@@ -93,6 +93,9 @@ class Table:
             # 初回と、人が決めた列は上書きしない
             if k in ("初回", "判定", "記事id") and existing.get(k):
                 continue
+            # 一度わかった発売日を「未定」で消さない
+            if k == "発売日" and v == "未定" and existing.get(k) not in ("", "未定", None):
+                continue
             if v:
                 existing[k] = v
         return False, existing
