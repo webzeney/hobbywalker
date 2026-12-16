@@ -45,13 +45,30 @@ def collect(months: int = 3) -> list[tuple[str, str, dict]]:
         time.sleep(WAIT)
 
     try:
-        html = _fetch(gashapon.page_url(1))
-        for p in gashapon.parse(html):
-            items.append((p.name, p.source, {
-                "URL": p.url, "画像URL": p.image_url, "価格": p.price,
-            }))
+        found = gashapon.parse(_fetch(gashapon.page_url(1)))
     except Exception as e:  # noqa: BLE001
         print(f"  ガシャポン公式が読めませんでした: {e}", file=sys.stderr)
+        found = []
+
+    # ガシャポンの一覧には発売時期が無い。月ごとの予定ページから拾って当てる。
+    # 商品ページを1件ずつ開くより、こちらのほうが読み込み回数が少なくて済む。
+    schedule: dict[str, str] = {}
+    for ym in gashapon.schedule_months(today):
+        time.sleep(WAIT)
+        try:
+            schedule.update(gashapon.parse_schedule(_fetch(gashapon.schedule_url(ym))))
+        except Exception as e:  # noqa: BLE001
+            print(f"  ガシャポンの発売予定 {ym} が読めませんでした: {e}", file=sys.stderr)
+
+    for p in found:
+        items.append((p.name, p.source, {
+            "発売日": schedule.get(p.jan_code or "", p.release_date),
+            "URL": p.url, "画像URL": p.image_url, "価格": p.price,
+        }))
+
+    if found:
+        known = sum(1 for p in found if p.jan_code in schedule)
+        print(f"  ガシャポン {len(found)}件 / 発売月が分かったもの {known}件")
 
     return items
 
