@@ -31,7 +31,7 @@ jobs:
           python-version: '3.12'
 
       - name: 必要なものを入れる
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt pytest
 
       - name: 構文とテスト
         run: |
@@ -64,7 +64,7 @@ jobs:
           git commit -m "巡回の記録 $(date -u +%Y-%m-%d)"
           for i in 1 2 3; do
             git push && exit 0
-            echo "push に失敗（${i}回目）。取り辴み直して再試行します"
+            echo "push に失敗（${i}回目）。取り込み直して再試行します"
             git pull --rebase origin main || break
           done
           echo "::error::記録を push できませんでした"
