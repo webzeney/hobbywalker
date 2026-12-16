@@ -1,0 +1,83 @@
+name: 毎日の巡回
+
+# 毎日1回動く。集める → 振り分ける → 記録を残す。
+# 失敗したときだけ知らせる。何事もなければ何も送らない。
+
+on:
+  schedule:
+    - cron: '41 20 * * *'   # UTC 20:41 = 日本時間 5:41
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 記録もサイトへの反映もしない（確かめるだけ）
+        type: boolean
+        default: false
+
+concurrency:
+  group: hobbywalker-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: 必要なものを入れる
+        run: pip install -r requirements.txt
+
+      - name: 構文とテスト
+        run: |
+          python -m compileall -q src tools
+          PYTHONPATH=src:tools python -m pytest tests -q
+
+      - name: データのリポジトリを持ってくる
+        uses: actions/checkout@v5
+        with:
+          repository: webzeney/hobbywalker-data
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: _data
+
+      - name: 巡回する
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          HOBBYWALKER_DRY_RUN: ${{ inputs.dry_run }}
+        run: PYTHONPATH=src python -m hobbywalker.cli crawl --data-dir _data
+
+      - name: 記録を残す
+        if: ${{ inputs.dry_run != true }}
+        working-directory: _data
+        run: |
+          git config user.name "HobbyWalker"
+          git config user.email "noreply@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && echo "変化なし" && exit 0
+          git commit -m "巡回の記録 $(date -u +%Y-%m-%d)"
+          for i in 1 2 3; do
+            git push && exit 0
+            echo "push に失敗（${i}回目）。取り辴み直して再試行します"
+            git pull --rebase origin main || break
+          done
+          echo "::error::記録を push できませんでした"
+          exit 1
+
+      - name: 失敗したら知らせる
+        if: failure()
+        uses: actions/github-script@v8
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `巡回が止まりました ${new Date().toISOString().slice(0,10)}`,
+              body: `実行: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            });
