@@ -162,3 +162,30 @@ def parse(html: str) -> list[RawProduct]:
         products.append(product)
 
     return products
+
+
+# ここから下は商品ページ（一覧やスケジュールから辿れる個別ページ）を読む。
+# 記事にすると決まった商品だけ、1回だけ開く。
+
+
+def parse_detail(html: str) -> dict:
+    """商品ページから、記事に使う事実を取り出す。
+
+    取るのは「発売時期」「価格」「種類数」「対象年齢」といった表の値だけ。
+    メーカーが書いた紹介文はそのまま載せない（よそのサイトの文章になってしまうため）。
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    out: dict = {}
+    for dl in soup.select(".pg-detailDefinition"):
+        dt = dl.select_one(".pg-detailDefinition__title")
+        dd = dl.select_one(".pg-detailDefinition__detail")
+        if not dt or not dd:
+            continue
+        key = dt.get_text(" ", strip=True)
+        value = re.sub(r"\s+", " ", dd.get_text(" ", strip=True)).strip()
+        if key and value:
+            out[key] = value
+    img = soup.select_one('meta[property="og:image"]')
+    if img and img.get("content"):
+        out["画像URL"] = img["content"]
+    return out
