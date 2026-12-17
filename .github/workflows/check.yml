@@ -1,0 +1,40 @@
+name: つながりを確かめる
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: サイトに名乗ってみる
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, urllib.error, urllib.request
+
+          site = os.environ.get("WP_URL", "").rstrip("/")
+          user = os.environ.get("WP_USERNAME", "")
+          pw = os.environ.get("WP_APP_PASSWORD", "")
+
+          print("住所:", site)
+          print("ユーザー名の字数:", len(user), "/ パスワードの字数:", len(pw))
+          print("前後に余計な空白:", user != user.strip() or pw != pw.strip())
+
+          req = urllib.request.Request(site + "/wp-json/wp/v2/users/me")
+          raw = f"{user}:{pw}".encode("utf-8")
+          req.add_header("Authorization", "Basic " + base64.b64encode(raw).decode("ascii"))
+          try:
+              with urllib.request.urlopen(req, timeout=30) as res:
+                  d = json.loads(res.read().decode("utf-8"))
+                  print("成功:", res.status, "/ 名前:", d.get("name"), "/ slug:", d.get("slug"))
+          except urllib.error.HTTPError as e:
+              body = e.read().decode("utf-8", "replace")
+              print("失敗:", e.code)
+              print(body[:400])
+          except urllib.error.URLError as e:
+              print("届きませんでした:", e.reason)
+          PY
