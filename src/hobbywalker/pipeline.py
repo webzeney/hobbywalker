@@ -3,7 +3,7 @@
   集める → 題材を決める → 形態を決める → 振り分ける → 記録する
 
 振り分けの結果は3つ。
-  出す       … 名簿で扱う題材、かつ形態が決まっていて載せる形態
+  出す       … 名簿で扱う題材、かつ形態が決まっていて載せる形態、かつ発売が先月以降
   出さない   … 名簿で扱わない題材、または載せない形態
   あとまわし … それ以外。人が判定を入れるまで待つ
 """
@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
+from . import release
 from .forms import FormClassifier
 from .store import ProductRow, Store, make_id
 from .subjects import ACCEPT, REJECT, UNSURE, SubjectBook
@@ -26,6 +28,7 @@ class Report:
     published_new: int = 0
     published_seen: int = 0
     dropped: int = 0
+    too_old: int = 0
     pending_new: int = 0
     pending_seen: int = 0
     errors: list[str] = field(default_factory=list)
@@ -35,6 +38,7 @@ class Report:
             f"集めた {self.collected}件 / "
             f"新しく出す {self.published_new}件（既出 {self.published_seen}） / "
             f"出さない {self.dropped}件 / "
+            f"古いので見送り {self.too_old}件 / "
             f"あとまわし箱に新規 {self.pending_new}件（既出 {self.pending_seen}）"
         )
 
@@ -45,6 +49,8 @@ def run(items, data_dir: Path, today: str | None = None,
     book = book or SubjectBook()
     fc = fc or FormClassifier()
     store = Store(data_dir, today=today)
+    # 発売が先月より前のものは、新商品のお知らせにならないので出さない。
+    today_date = date.fromisoformat(today) if today else date.today()
     decided = store.decided_pending()
     report = Report()
 
@@ -61,6 +67,9 @@ def run(items, data_dir: Path, today: str | None = None,
             continue
 
         if m.verdict == ACCEPT and f.decided:
+            if not release.is_recent(extra.get("発売日", "未定"), today_date):
+                report.too_old += 1
+                continue
             row = ProductRow(
                 id=make_id(name, source),
                 商品名=name,
