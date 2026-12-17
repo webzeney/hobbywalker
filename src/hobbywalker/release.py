@@ -103,3 +103,20 @@ def is_new(release: str | None, today: date, months: int = 1) -> bool:
     if d is None or d > today:
         return False
     return d >= _months_ago(today, months)
+
+
+def jp(release: str | None) -> str:
+    """読む人に見せる形。"2027年1月4日" "2026年12月第1週" "2026年12月" "未定"。"""
+    if not release:
+        return UNKNOWN
+    t = release.strip()
+    m = _DAY.match(t)
+    if m:
+        return f"{int(m.group(1))}年{int(m.group(2))}月{int(m.group(3))}日"
+    m = _WEEK.match(t)
+    if m:
+        return f"{int(m.group(1))}年{int(m.group(2))}月第{m.group(3)}週"
+    m = _MONTH.match(t)
+    if m:
+        return f"{int(m.group(1))}年{int(m.group(2))}月"
+    return t
