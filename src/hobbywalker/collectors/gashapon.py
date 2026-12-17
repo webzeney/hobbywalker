@@ -32,6 +32,7 @@ SCHEDULE = "https://gashapon.jp/schedule/?ym={ym}"
 _PRICE = re.compile(r"([\d,]+)\s*円")
 _JAN = re.compile(r"jan_code=(\d+)")
 _YM = re.compile(r"(\d{4})\.(\d{1,2})")
+_WEEK = re.compile(r"第(\d)週")
 
 
 @dataclass
@@ -74,8 +75,11 @@ def schedule_months(today: date, back: int = 6, ahead: int = 3) -> list[str]:
 def parse_schedule(html: str) -> dict[str, str]:
     """予定のページから {商品コード: "YYYY-MM"} を作る。
 
-    1ページが1か月分なので、見出しの年月をそのまま全商品に当てる。
-    何週目かも書いてあるが、日付としては使えないので月までにとどめる。
+    1ページが1か月分。中は「12月第1週より順次」のように週ごとに分かれているので、
+    週が書いてあれば "2026-12 第1週"、まだなら "2026-12" を返す。
+
+    先の月ほど週が決まっておらず、発売が近づくと週が入る。
+    毎日読み直せば、その更新をそのまま拾える。
     """
     soup = BeautifulSoup(html, "html.parser")
     head = soup.select_one(".pg-tit__main--mo")
@@ -87,10 +91,17 @@ def parse_schedule(html: str) -> dict[str, str]:
     ym = f"{int(m.group(1)):04d}-{int(m.group(2)):02d}"
 
     found: dict[str, str] = {}
-    for a in soup.select(".pg-schedule__lists a[href*='jan_code=']"):
-        j = _JAN.search(a["href"])
-        if j:
-            found[j.group(1)] = ym
+    blocks = soup.select(".week")
+    if not blocks:
+        blocks = [soup]
+    for block in blocks:
+        head = block.select_one(".pg-tit__week")
+        w = _WEEK.search(head.get_text(strip=True)) if head else None
+        when = f"{ym} 第{w.group(1)}週" if w else ym
+        for a in block.select(".pg-schedule__lists a[href*='jan_code=']"):
+            j = _JAN.search(a["href"])
+            if j:
+                found[j.group(1)] = when
     return found
 
 
