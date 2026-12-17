@@ -7,8 +7,12 @@ import os
 import sys
 from pathlib import Path
 
+from . import release
 from .collectors import bandai_candy, gashapon
+from .forms import FormClassifier
 from .pipeline import run
+from .store import Store, make_id
+from .subjects import ACCEPT, SubjectBook
 
 UA = "HobbyWalkerBot/1.0 (+https://hobbywalker.jp/)"
 WAIT = 3  # 同じサイトへの読み込みは間隔を空ける
@@ -73,6 +77,56 @@ def collect(months: int = 3) -> list[tuple[str, str, dict]]:
     return items
 
 
+def _known(data_dir: Path) -> set[str]:
+    """すでに商品ページまで読んである商品の id。二度読みに行かないため。"""
+    try:
+        store = Store(data_dir)
+    except Exception:  # noqa: BLE001
+        return set()
+    return {rid for rid, row in store.products.rows.items()
+            if row.get("種類数") or row.get("対象年齢") or row.get("売場")}
+
+
+def enrich(items, book, fc, today, known: set[str]) -> int:
+    """記事になるものだけ、商品ページを開いて中身を足す。
+
+    一覧やカレンダーには載っていない 種類数・税込価格・対象年齢・売場 を取る。
+    すでに読んである商品は飛ばす。
+    """
+    import time
+
+    読んだ = 0
+    for name, source, extra in items:
+        if make_id(name, source) in known:
+            continue
+        m = book.match(name)
+        f = fc.classify(name, source)
+        if m.verdict != ACCEPT or not f.decided:
+            continue
+        if not release.is_recent(extra.get("発売日", "未定"), today):
+            continue
+        url = extra.get("URL")
+        if not url:
+            continue
+        time.sleep(WAIT)
+        try:
+            html = _fetch(url)
+        except Exception as e:  # noqa: BLE001
+            print(f"  商品ページが読めませんでした（{name}）: {e}", file=sys.stderr)
+            continue
+        parser = bandai_candy.parse_detail if source == bandai_candy.SOURCE else gashapon.parse_detail
+        found = parser(html)
+        # 記事に使う事実は、そのまま持ち回す（種類数・対象年齢・売場・セット内容・著作権）。
+        extra["詳細"] = found
+        値段 = found.get("価格") or found.get("価格(税込)")
+        if 値段:
+            extra["価格"] = 値段
+        if found.get("画像URL"):
+            extra["画像URL"] = found["画像URL"]
+        読んだ += 1
+    return 読んだ
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="HobbyWalker の巡回")
     ap.add_argument("command", choices=["crawl"])
@@ -80,19 +134,41 @@ def main(argv=None) -> int:
     ap.add_argument("--months", type=int, default=3)
     args = ap.parse_args(argv)
 
+    from datetime import date
+
     dry = os.environ.get("HOBBYWALKER_DRY_RUN", "").lower() in ("1", "true", "yes")
     items = collect(args.months)
     if not items:
         print("::error::1件も集まりませんでした。収集先の作りが変わった可能性があります")
         return 1
 
-    data_dir = Path("/dev/null") if dry else Path(args.data_dir)
+    data_dir = Path(args.data_dir)
+    book = SubjectBook()
+    fc = FormClassifier()
+    読んだ = enrich(items, book, fc, date.today(), _known(data_dir))
+    if 読んだ:
+        print(f"  商品ページを読んだもの {読んだ}件")
+
+    publisher = None
+    out_dir = data_dir
     if dry:
         from tempfile import mkdtemp
-        data_dir = Path(mkdtemp())
+        out_dir = Path(mkdtemp())
+    else:
+        from .publish import Publisher
+        from .wordpress import WordPress
+        try:
+            publisher = Publisher(WordPress())
+        except Exception as e:  # noqa: BLE001
+            print(f"::error::WordPress に接続できません: {e}")
+            return 1
 
-    report, _ = run(items, data_dir)
+    report, _ = run(items, out_dir, book=book, fc=fc, publisher=publisher)
     print(report.summary())
+    if publisher is not None:
+        print(publisher.summary())
+        for line in publisher.errors[:10]:
+            print(f"::warning::{line}")
     if dry:
         print("（確かめるだけの実行なので、記録もサイトへの反映もしていません）")
     return 0
