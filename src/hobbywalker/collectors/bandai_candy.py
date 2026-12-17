@@ -96,3 +96,54 @@ def parse(html: str) -> list[RawProduct]:
         products.append(product)
 
     return products
+
+
+# ここから下は、商品ページ（カレンダーから辿れる個別ページ）を読む。
+# 記事にすると決まった商品だけ、1回だけ開く。
+
+_NOTICE = re.compile(r"^※")
+_COPY = re.compile(r"^[(（]?[CcＣ©]")
+
+
+def parse_detail(html: str) -> dict:
+    """商品ページから、記事に使う事実を取り出す。
+
+    取るのは表の値と、セット内容と、著作権表示だけ。
+    メーカーが書いた紹介文はそのまま載せない（よそのサイトの文章になってしまうため）。
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    out: dict = {}
+
+    table = None
+    for t in soup.select("table"):
+        if "価格" in t.get_text():
+            table = t
+            break
+    if table:
+        for tr in table.select("tr"):
+            cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
+            if len(cells) == 2 and cells[0]:
+                out[cells[0]] = re.sub(r"\s+", " ", cells[1]).strip()
+
+    body = soup.select_one("div.post")
+    if body:
+        contents: list[str] = []
+        copyright_ = ""
+        for raw in body.get_text("\n", strip=True).split("\n"):
+            line = raw.strip()
+            if not line or _NOTICE.match(line):
+                continue
+            if _COPY.match(line):
+                copyright_ = copyright_ or line
+                continue
+            if line.startswith("●"):
+                contents.append(line.lstrip("●").strip())
+        if contents:
+            out["内容"] = contents
+        if copyright_:
+            out["著作権"] = copyright_
+
+    img = soup.select_one('meta[property="og:image"]')
+    if img and img.get("content"):
+        out["画像URL"] = img["content"]
+    return out
