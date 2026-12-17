@@ -102,3 +102,20 @@ def test_実データでも2回目は増えない(tmp_path):
     second, _ = run(items, tmp_path, today="2026-12-17")
     assert second.published_new == 0
     assert second.pending_new == 0
+
+
+def test_古い商品は出さない(tmp_path):
+    items = [
+        ("ドラゴンボール 新作フィギュア", SOURCE, {"発売日": "2026-12 第1週"}),
+        ("キン肉マン 去年のフィギュア", SOURCE, {"発売日": "2026-09"}),
+    ]
+    r, _ = run(items, tmp_path, today="2026-12-17")
+    assert r.published_new == 1, "先月以降の1件だけ出す"
+    assert r.too_old == 1, "先々月より前の1件は見送り"
+
+
+def test_発売時期が分からないものは出す(tmp_path):
+    items = [("ドラゴンボール 発売日未定フィギュア", SOURCE, {"発売日": "未定"})]
+    r, _ = run(items, tmp_path, today="2026-12-17")
+    assert r.published_new == 1
+    assert r.too_old == 0
