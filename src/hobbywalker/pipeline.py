@@ -44,8 +44,13 @@ class Report:
 
 
 def run(items, data_dir: Path, today: str | None = None,
-        book: SubjectBook | None = None, fc: FormClassifier | None = None) -> tuple[Report, Store]:
-    """items は (商品名, 取得元, 付帯情報dict) の並び。"""
+        book: SubjectBook | None = None, fc: FormClassifier | None = None,
+        publisher=None) -> tuple[Report, Store]:
+    """items は (商品名, 取得元, 付帯情報dict) の並び。
+
+    publisher を渡すと、出すと決まったものをそのまま記事にする。
+    渡さなければ記録だけ（確かめるだけの実行や、テスト）。
+    """
     book = book or SubjectBook()
     fc = fc or FormClassifier()
     store = Store(data_dir, today=today)
@@ -82,10 +87,17 @@ def run(items, data_dir: Path, today: str | None = None,
                 取得元=source,
                 ステータス=extra.get("ステータス", ""),
             )
-            if store.record_product(row):
+            is_new = store.record_product(row)
+            if is_new:
                 report.published_new += 1
             else:
                 report.published_seen += 1
+            if publisher is not None:
+                stored = store.products.rows[row.id]
+                post_id = publisher.publish(stored, detail=extra.get("詳細"))
+                if post_id:
+                    stored["記事id"] = str(post_id)
+                    stored["ステータス"] = "公開"
             continue
 
         # あとまわし箱へ。すでに人が判定を入れた題材なら、その判定に従う。
@@ -111,6 +123,15 @@ def run(items, data_dir: Path, today: str | None = None,
             report.pending_new += 1
         else:
             report.pending_seen += 1
+
+    # 名簿で「扱わない」に変わった題材の記事は、消さずに下書きへ下げる。
+    if publisher is not None:
+        for stored in store.products.rows.values():
+            if not stored.get("記事id") or stored.get("ステータス") == "下書き":
+                continue
+            again = book.match(stored.get("商品名") or "")
+            if again.verdict == REJECT and publisher.unpublish(stored):
+                stored["ステータス"] = "下書き"
 
     store.save()
     return report, store
