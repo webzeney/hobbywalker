@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -51,6 +52,8 @@ class WordPress:
     def __init__(self, creds: Credentials | None = None, opener=None):
         self.creds = creds or Credentials.from_env()
         self._opener = opener or urllib.request.urlopen
+        # 一度調べたカテゴリ・タグは覚えておき、同じものを何度も探さない。
+        self._terms: dict[tuple[str, str], int] = {}
 
     def _call(self, method: str, path: str, payload: dict | None = None) -> dict:
         url = f"{self.creds.site}/wp-json/wp/v2/{path.lstrip('/')}"
@@ -66,13 +69,39 @@ class WordPress:
         except urllib.error.URLError as e:
             raise WordPressError(f"{method} {path} に届きませんでした: {e.reason}") from e
 
+    def ensure_term(self, kind: str, name: str) -> int:
+        """カテゴリかタグを名前で探し、無ければ作る。その id を返す。
+
+        kind は "categories" か "tags"。同じ名前のものを二重に作らないため、
+        まず探してから作る。
+        """
+        if kind not in ("categories", "tags"):
+            raise WordPressError(f"知らない種類です: {kind}")
+        name = (name or "").strip()
+        if not name:
+            raise WordPressError("名前が空です")
+        key = (kind, name)
+        if key in self._terms:
+            return self._terms[key]
+        q = urllib.parse.quote(name)
+        found = self._call("GET", f"{kind}?per_page=100&search={q}")
+        for term in found if isinstance(found, list) else []:
+            if (term.get("name") or "").strip() == name:
+                self._terms[key] = int(term["id"])
+                return self._terms[key]
+        made = self._call("POST", kind, {"name": name})
+        self._terms[key] = int(made["id"])
+        return self._terms[key]
+
     def create_post(self, title: str, content: str, category_id: int | None = None,
-                    status: str = "publish") -> dict:
+                    status: str = "publish", tag_ids: list[int] | None = None) -> dict:
         """記事を出す。カテゴリが決まらないときは出さない。"""
         if category_id is None:
             raise WordPressError("カテゴリが決まらないので投稿しません")
         payload = {"title": title, "content": content, "status": status,
-                   "categories": [category_id]}
+                   "categories": [int(category_id)]}
+        if tag_ids:
+            payload["tags"] = [int(t) for t in tag_ids]
         return self._call("POST", "posts", payload)
 
     def update_post(self, post_id: int, **fields) -> dict:
