@@ -44,32 +44,6 @@ forms:
       - 展覧会
       - 博覧会
 
-  - name: 書籍・ムック
-    publish: true
-    patterns:
-      - 設定資料集
-      - メモリアルブック
-      - 画集
-      - ムック
-      - ファンブック
-      - 大全
-      - 完全版 BOOK
-      - 写真集
-      - コミックス
-
-  - name: プラモデル
-    publish: true
-    patterns:
-      - プラモデル
-      - ガンプラ
-      - BB戦士
-      - ミニプラ
-      - スーパーミニプラ
-      - SHOKUGAN MODELING PROJECT
-      - SMP
-      - 組立キット
-      - プラキット
-
   - name: カード・シール
     publish: true
     patterns:
@@ -114,7 +88,7 @@ forms:
       - カードケース
       - パスケース
 
-  # 玩具・フィギュアは、カード・シールやプラモに当たらなかった立体物を受ける。
+  # 玩具・フィギュアは、カード・シールに当たらなかった立体物を受ける。
   - name: 玩具・フィギュア
     publish: true
     patterns:
